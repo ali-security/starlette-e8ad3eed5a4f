@@ -559,3 +559,48 @@ def test_staticfiles_avoids_path_traversal(tmp_path: Path) -> None:
 
     assert exc_info.value.status_code == 404
     assert exc_info.value.detail == "Not Found"
+
+
+def test_staticfiles_rejects_absolute_paths(tmp_path: Path) -> None:
+    statics_path = tmp_path / "static"
+    statics_path.mkdir()
+    app = StaticFiles(directory=statics_path)
+
+    full_path, stat_result = app.lookup_path("/etc/passwd")
+    assert full_path == ""
+    assert stat_result is None
+
+
+def test_staticfiles_rejects_absolute_windows_paths(tmp_path: Path) -> None:
+    statics_path = tmp_path / "static"
+    statics_path.mkdir()
+    app = StaticFiles(directory=statics_path)
+
+    full_path, stat_result = app.lookup_path("\\\\server\\share")
+    assert full_path == ""
+    assert stat_result is None
+
+
+@pytest.mark.parametrize("path", ["/etc/passwd", "\\\\attacker.example\\share\\file.txt"])
+def test_staticfiles_does_not_resolve_absolute_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    statics_path = tmp_path / "static"
+    statics_path.mkdir()
+    app = StaticFiles(directory=statics_path)
+
+    # Resolving an absolute/UNC path (e.g. via 'realpath') before the containment
+    # check makes the server reach out to the referenced host on Windows.
+    resolved = []
+    original_realpath = os.path.realpath
+
+    def spy_realpath(p: typing.Any, *args: typing.Any, **kwargs: typing.Any) -> typing.Any:
+        resolved.append(p)
+        return original_realpath(p, *args, **kwargs)
+
+    monkeypatch.setattr(os.path, "realpath", spy_realpath)
+
+    full_path, stat_result = app.lookup_path(path)
+    assert full_path == ""
+    assert stat_result is None
+    assert resolved == []
